@@ -31,6 +31,8 @@ enum Direction {
     RIGHT = 3,
 };
 
+int Count_area(Cell starting_point, Cell player[]);
+
 void Move_player_head(Cell player[], enum Direction d) {
     if (d == UP) {
         player[0].y--;
@@ -124,25 +126,44 @@ int bfs(Cell player[], Cell fruits[], enum Direction directions[]) {
                 continue;
             }
 
+            // if (!(player[player_length-1].x == nx && player[player_length-1].y == ny) && Check_if_is_body(player, nx, ny)) {
+            //     continue;
+            // }
+
             visited[ny][nx] = true;
             parent[ny][nx] = current;
             order[back++] = (Cell){nx, ny};
         }
     }
 
-    // Fallback: if trapped with no path to fruit, pick any safe adjacent tile to stall
+    // Fallback: if trapped pick safe adjacent tile
     if (fruit_pos.x == -1) {
-        for (int i = 0; i < 4; i++) {
-            int nx = starting_point.x + possible_directions[i][0];
-            int ny = starting_point.y + possible_directions[i][1];
+        enum Direction dir_map[4] = {DOWN, UP, RIGHT, LEFT};
+        int max_area = -1;
+        enum Direction best_dir = UP;
 
-            if (nx >= 0 && nx < WIDTH_IN_TILES && ny >= 0 && ny < HEIGHT_IN_TILES && !visited[ny][nx]) {
-                if (possible_directions[i][0] == 1) directions[0] = RIGHT;
-                else if (possible_directions[i][0] == -1) directions[0] = LEFT;
-                else if (possible_directions[i][1] == 1) directions[0] = DOWN;
-                else if (possible_directions[i][1] == -1) directions[0] = UP;
-                return 1;
+        for (int i = 0; i < 4; i++) {
+            Cell neighbor = {
+                starting_point.x + possible_directions[i][0],
+                
+                starting_point.y + possible_directions[i][1]
+            };
+
+            if (neighbor.x < 0 || neighbor.x >= WIDTH_IN_TILES ||
+                neighbor.y < 0 || neighbor.y >= HEIGHT_IN_TILES) {
+                continue;
             }
+
+            int area = Count_area(neighbor, player);
+            if (area > max_area) {
+                max_area = area;
+                best_dir = dir_map[i];
+            }
+        }
+
+        if (max_area > 0) {
+            directions[0] = best_dir;
+            return 1;
         }
         return 0;
     }
@@ -179,6 +200,45 @@ int bfs(Cell player[], Cell fruits[], enum Direction directions[]) {
     return path_length;
 }
 
+int Count_area(Cell starting_point, Cell player[]) {
+    bool visited[HEIGHT_IN_TILES][WIDTH_IN_TILES] = {{false}};
+
+    for (int i = 1; i < player_length - 1; i++) {
+        if (player[i].x >= 0 && player[i].x < WIDTH_IN_TILES &&
+            player[i].y >= 0 && player[i].y < HEIGHT_IN_TILES) {
+            visited[player[i].y][player[i].x] = true;
+        }
+    }
+
+    visited[starting_point.y][starting_point.x] = true;
+
+    Cell queue[MAX_LENGTH];
+
+    int front = 0;
+    int back = 0;
+    int area = 0;
+    
+    queue[back++] = starting_point;
+    
+    int possible_directions[4][2] = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
+
+    while (front < back) {
+        Cell current = queue[front++];
+        area++;
+
+        for (int i = 0; i < 4; i++) {
+            int nx = current.x + possible_directions[i][0];
+            int ny = current.y + possible_directions[i][1];
+
+            if (nx >= 0 && nx < WIDTH_IN_TILES && ny >= 0 && ny < HEIGHT_IN_TILES && !visited[ny][nx]) {
+                visited[ny][nx] = true;
+                queue[back++] = (Cell){nx, ny};
+            }
+        }
+    }
+    return area;
+}
+
 bool Check_wall_collision(Cell player[]) {
     if (player[0].x < 0 || player[0].x >= WIDTH_IN_TILES ||
         player[0].y < 0 || player[0].y >= HEIGHT_IN_TILES) {
@@ -190,6 +250,15 @@ bool Check_wall_collision(Cell player[]) {
 bool Check_self_collision(Cell player[]) {
     for (int i = 1; i < player_length; i++) {
         if (player[0].x == player[i].x && player[0].y == player[i].y) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Check_if_is_body(Cell player[], int x, int y) {
+    for (int i = 1; i < player_length; i++) {
+        if (x == player[i].x && y == player[i].y) {
             return true;
         }
     }

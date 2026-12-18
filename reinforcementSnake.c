@@ -33,6 +33,19 @@ enum Direction {
     RIGHT = 3,
 };
 
+Turn_left_perspective = {
+    LEFT,
+    RIGHT,
+    DOWN,
+    UP
+};
+
+Turn_right_perspective = {
+    RIGHT,
+    LEFT,
+    UP,
+    DOWN
+};
 
 
 int Count_area(Cell starting_point, Cell player[]);
@@ -49,6 +62,107 @@ int Count_area(Cell starting_point, Cell player[]);
 #define GOOD_MINI_REWARD 0.1
 #define BAD_MINI_REWARD -0.15
 
+typedef struct {
+    float reward;
+    bool isDead;
+} Result;
+
+/* action is perspective
+left = 1
+right = 2
+up = 3 */
+Result Get_result(Cell fruits[], Cell player[], enum Direction *d, int action) {
+    if (action == 1) {
+        *d = Turn_left_perspective[*d];
+    }
+    if (action == 2) {
+        *d = Turn_right_perspective[*d];
+    }
+
+    int initial_distance = Get_manhattan_distance(player[0], fruits[0]);
+
+    Move_player_body(player);
+    Move_player_head(player, d);
+
+    Result r = {0.0f, false};
+
+    if (Check_wall_collision(player) || Check_self_collision(player)) {
+        r.isDead = true;
+        r.reward = BAD_REWARD;
+        return r;
+    }
+
+    if (Check_fruit_collision(player[0], fruits)) {
+        r.reward = GOOD_REWARD;
+        return r;
+    }
+
+    if (initial_distance > Get_manhattan_distance(player[0], fruits[0])) {
+        r.reward = GOOD_MINI_REWARD;
+    } else {
+        r.reward = BAD_MINI_REWARD;
+    }
+
+    return r;
+}
+
+void Train(int episodes) {
+    Cell sim_player[MAX_LENGTH];
+    Cell sim_fruits[1];
+    enum Direction sim_dir;
+
+    //based on player length
+    int best_score = player_length;
+
+    for (int i = 0; i < episodes; i++) {
+        Reset_game(sim_player, sim_fruits, sim_dir);
+
+        while (true) {    
+            int curr_state = Get_state(sim_player, sim_fruits, sim_dir);
+
+            Result result = Get_result(sim_fruits, sim_player, sim_dir, Get_best_action(curr_state));
+
+            float r = result.reward;
+
+            int new_state = Get_state(sim_player, sim_fruits, sim_dir);
+
+            float learning_rate = 0.1;
+            float gamma = 0.8;
+
+            q[curr_state][Get_best_action(curr_state)] += learning_rate * 
+            (r + gamma * Get_best_action(new_state) - q[curr_state][Get_best_action(curr_state)]);
+
+            if (result.isDead) {
+                break;
+            }
+        }
+
+        if (best_score < player_length) {
+            best_score = player_length;
+            printf("Best score: %d", best_score);
+        }
+    }
+}
+
+int Get_best_action(state) {
+    int move_count = 3;
+    float max = q[state][0];
+    int index_max = 0;
+    for (int i =0; i < move_count; i ++) {
+        if (q[state][i] > max) {
+            max = q[state][i];
+            index_max = i;
+        } else if (max == q[state][i]) {
+            if (rand() % 2 == 1) {
+                max = q[state][i];
+                index_max = i;
+            }
+        }
+    }
+    return index_max;
+}
+
+
 #define NUM_STATES (1 << WINDOW_CELLS) * FRUIT_DIRECTIONS
 
 int window[WINDOW_CELLS][2] = {
@@ -59,6 +173,8 @@ int window[WINDOW_CELLS][2] = {
                   {0, 2}
 };
 
+
+
 int vector_forward[4][2] = {
     {0, -1}, {0, 1}, {-1, 0}, {1, 0} 
 };
@@ -68,8 +184,6 @@ int vector_right[4][2] = {
 };
 
 float q[NUM_STATES][NUMBER_OF_ACTIONS];
-
-
 
 int Get_state(Cell player[], Cell fruit[], enum Direction d) {
     int bits = 0;
@@ -90,11 +204,19 @@ int Get_state(Cell player[], Cell fruit[], enum Direction d) {
     int ahead = (dx * vector_forward[d][0]) + (dy * vector_forward[d][1]);
     int right = (dx * vector_right[d][0]) + (dy * vector_right[d][1]);
     //TURN INTO BASE 3 THEN MULTIPLY BITS BY THAT NUMBER
+
+    int row = Turn_into_b3(ahead);
+    int col = Turn_into_b3(right);
+
+    int fruit_index = row * 3 + col;
+
+    return bits * 9 + fruit_index;
 }
 
 int Turn_into_b3(int num) {
     if (num > 0) return 0;
-    //FINISH 3 OTHER CONDITIONS
+    if (num == 0) return 1;
+    if (num < 0) return 2;
 }
 
 
@@ -230,13 +352,15 @@ int main(int argc, char *argv[]) {
     Cell player[MAX_LENGTH];
     Cell fruits[MAX_LENGTH];
 
-
+    
 
     enum Direction player_direction = RIGHT;
     enum Direction directions[MAX_LENGTH];
 
     int moves_length = 0;
     int move_counter = 0;
+
+    Train(300000);
 
     // Toggle AI vs manual control
     bool isAutomatic = true;
@@ -290,39 +414,47 @@ int main(int argc, char *argv[]) {
         if (SDL_GetTicks() - timer > MOVE_DELAY) {
             timer = SDL_GetTicks();
 
-            Move_player_body(player);
+            // Move_player_body(player);
 
-            if (isAutomatic) {
-                if (move_counter >= moves_length) {
-                    moves_length = bfs(player, fruits, directions);
-                    move_counter = 0;
-                }
-                if (moves_length > 0) {
-                    player_direction = directions[move_counter];
-                    move_counter++;
-                }
-                Move_player_head(player, player_direction);
-            } else {
-                Move_player_head(player, player_direction);
+            // if (isAutomatic) {
+            //     if (move_counter >= moves_length) {
+            //         moves_length = bfs(player, fruits, directions);
+            //         move_counter = 0;
+            //     }
+            //     if (moves_length > 0) {
+            //         player_direction = directions[move_counter];
+            //         move_counter++;
+            //     }
+            //     Move_player_head(player, player_direction);
+            // } else {
+            //     Move_player_head(player, player_direction);
+            // }
+
+            float curr_state = Get_state(player, fruits, player_direction);
+
+            int best_action = Get_best_action(curr_state);
+
+            if (Get_result(fruits, player, &player_direction, best_action).isDead) {
+                Reset_game(player, fruits, player_direction);
             }
 
-            // Check collision
-            if (Check_wall_collision(player) || Check_self_collision(player)) {
-                Reset_game(player, fruits, &player_direction);
-                moves_length = 0;
-                move_counter = 0;
-            }
+            // // Check collision
+            // if (Check_wall_collision(player) || Check_self_collision(player)) {
+            //     Reset_game(player, fruits, &player_direction);
+            //     moves_length = 0;
+            //     move_counter = 0;
+            // }
 
-            // Check fruit
-            if (Check_fruit_collision(player[0], fruits)) {
-                if (player_length < MAX_LENGTH) {
-                    player[player_length] = player[player_length - 1];
-                    player_length++;
-                }
-                Respawn_fruit(player, fruits);
-                moves_length = 0;
-                move_counter = 0;
-            }
+            // // Check fruit
+            // if (Check_fruit_collision(player[0], fruits)) {
+            //     if (player_length < MAX_LENGTH) {
+            //         player[player_length] = player[player_length - 1];
+            //         player_length++;
+            //     }
+            //     Respawn_fruit(player, fruits);
+            //     moves_length = 0;
+            //     move_counter = 0;
+            // }
         }
 
         // Drawing

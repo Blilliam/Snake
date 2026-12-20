@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -33,22 +34,70 @@ enum Direction {
     RIGHT = 3,
 };
 
-Turn_left_perspective = {
+const enum Direction Turn_left_perspective[4] = {
     LEFT,
     RIGHT,
     DOWN,
     UP
 };
 
-Turn_right_perspective = {
+const enum Direction Turn_right_perspective[4] = {
     RIGHT,
     LEFT,
     UP,
     DOWN
 };
 
-
+/** Counts the open area reachable from a starting cell. */
 int Count_area(Cell starting_point, Cell player[]);
+
+/** Moves the snake head in the selected direction. */
+void Move_player_head(Cell player[], enum Direction d);
+
+/** Moves each body segment forward by one position. */
+void Move_player_body(Cell player[]);
+
+/** Moves one body segment into the position of the segment ahead. */
+void Move_player_body_part(Cell player[], int place);
+
+/** Returns whether the head touches a fruit. */
+bool Check_fruit_collision(Cell player, Cell fruits[]);
+
+/** Returns the Manhattan distance between two cells. */
+int Get_manhattan_distance(Cell first, Cell second);
+
+/** Returns the nearest fruit to the snake head. */
+Cell Get_closest_fruit(Cell player[], Cell fruits[]);
+
+/** Resets the snake and fruit positions for a game. */
+void Reset_game(Cell player[], Cell fruits[], enum Direction *dir);
+
+/** Returns whether the head touches a wall. */
+bool Check_wall_collision(Cell player[]);
+
+/** Returns whether the head touches the snake body. */
+bool Check_self_collision(Cell player[]);
+
+/** Returns whether a cell touches a wall or snake body. */
+bool Check_all_collisions(Cell player[], int x, int y);
+
+/** Returns whether a cell is occupied by the snake body. */
+bool Check_if_is_body(Cell player[], int x, int y);
+
+/** Places each fruit on an empty board cell. */
+void Respawn_fruit(Cell player[], Cell fruits[]);
+
+/** Converts a relative value into a base-three state value. */
+int Turn_into_b3(int num);
+
+/** Returns the state index for the current snake and fruit positions. */
+int Get_state(Cell player[], Cell fruit[], enum Direction d);
+
+/** Returns the action with the highest Q-value. */
+int Get_best_action(int state);
+
+/** Returns the maximum Q-value for a state. */
+float Get_max_q(int state);
 
 
 // GET STATE
@@ -67,22 +116,26 @@ typedef struct {
     bool isDead;
 } Result;
 
+#define NUM_STATES ((1 << WINDOW_CELLS) * FRUIT_DIRECTIONS)
+
+float q[NUM_STATES][NUMBER_OF_ACTIONS];
+
 /* action is perspective
+straight = 0
 left = 1
-right = 2
-up = 3 */
+right = 2 */
+/** Applies an action and reports reward and collision status. */
 Result Get_result(Cell fruits[], Cell player[], enum Direction *d, int action) {
     if (action == 1) {
         *d = Turn_left_perspective[*d];
-    }
-    if (action == 2) {
+    } else if (action == 2) {
         *d = Turn_right_perspective[*d];
     }
 
     int initial_distance = Get_manhattan_distance(player[0], fruits[0]);
 
     Move_player_body(player);
-    Move_player_head(player, d);
+    Move_player_head(player, *d);
 
     Result r = {0.0f, false};
 
@@ -93,6 +146,11 @@ Result Get_result(Cell fruits[], Cell player[], enum Direction *d, int action) {
     }
 
     if (Check_fruit_collision(player[0], fruits)) {
+        if (player_length < MAX_LENGTH) {
+            player[player_length] = player[player_length - 1];
+            player_length++;
+        }
+        Respawn_fruit(player, fruits);
         r.reward = GOOD_REWARD;
         return r;
     }
@@ -106,6 +164,7 @@ Result Get_result(Cell fruits[], Cell player[], enum Direction *d, int action) {
     return r;
 }
 
+/** Trains the Q-table over a set number of episodes. */
 void Train(int episodes) {
     Cell sim_player[MAX_LENGTH];
     Cell sim_fruits[1];
@@ -115,12 +174,12 @@ void Train(int episodes) {
     int best_score = player_length;
 
     for (int i = 0; i < episodes; i++) {
-        Reset_game(sim_player, sim_fruits, sim_dir);
+        Reset_game(sim_player, sim_fruits, &sim_dir);
 
-        while (true) {    
+        while (true) {
             int curr_state = Get_state(sim_player, sim_fruits, sim_dir);
-
-            Result result = Get_result(sim_fruits, sim_player, sim_dir, Get_best_action(curr_state));
+            int action = Get_best_action(curr_state);
+            Result result = Get_result(sim_fruits, sim_player, &sim_dir, action);
 
             float r = result.reward;
 
@@ -128,9 +187,8 @@ void Train(int episodes) {
 
             float learning_rate = 0.1;
             float gamma = 0.8;
-
-            q[curr_state][Get_best_action(curr_state)] += learning_rate * 
-            (r + gamma * Get_best_action(new_state) - q[curr_state][Get_best_action(curr_state)]);
+            q[curr_state][action] += learning_rate *
+                (r + gamma * Get_max_q(new_state) - q[curr_state][action]);
 
             if (result.isDead) {
                 break;
@@ -139,22 +197,22 @@ void Train(int episodes) {
 
         if (best_score < player_length) {
             best_score = player_length;
-            printf("Best score: %d", best_score);
+            printf("Best score: %d\n", best_score);
         }
     }
 }
 
-int Get_best_action(state) {
-    int move_count = 3;
+/** Selects the best action for a state, breaking ties randomly. */
+int Get_best_action(int state) {
+    int move_count = NUMBER_OF_ACTIONS;
     float max = q[state][0];
     int index_max = 0;
-    for (int i =0; i < move_count; i ++) {
+    for (int i = 1; i < move_count; i++) {
         if (q[state][i] > max) {
             max = q[state][i];
             index_max = i;
         } else if (max == q[state][i]) {
             if (rand() % 2 == 1) {
-                max = q[state][i];
                 index_max = i;
             }
         }
@@ -162,15 +220,23 @@ int Get_best_action(state) {
     return index_max;
 }
 
+/** Finds the highest Q-value available from a state. */
+float Get_max_q(int state) {
+    float max = q[state][0];
+    for (int i = 1; i < NUMBER_OF_ACTIONS; i++) {
+        if (q[state][i] > max) {
+            max = q[state][i];
+        }
+    }
+    return max;
+}
 
-#define NUM_STATES (1 << WINDOW_CELLS) * FRUIT_DIRECTIONS
 
 int window[WINDOW_CELLS][2] = {
                   {0, 2},
          {-1, 1}, {0, 1}, {1, 1},
 {-2, 0}, {-1, 0},         {1, 0}, {2, 0},
-        {-1, -1}, {0, -1}, {1, -1},
-                  {0, 2}
+         {-1, -1}, {0, -1}, {1, -1}
 };
 
 
@@ -183,15 +249,18 @@ int vector_right[4][2] = {
     {1, 0}, {-1, 0}, {0, -1}, {0, 1}, 
 };
 
-float q[NUM_STATES][NUMBER_OF_ACTIONS];
-
+/** Builds the collision and fruit-relative state index. */
 int Get_state(Cell player[], Cell fruit[], enum Direction d) {
     int bits = 0;
 
-    //fill bits to all 0s
-    for (int i = 0; i < window[i]; i++) {
-        int wx = player[0].x + (window[i][0] * vector_forward[d][0]) + (window[i][0] * vector_right[d][0]);
-        int wy = player[0].y + (window[i][0] * vector_forward[d][1]) + (window[i][0] * vector_right[d][1]);
+    // Convert visible collision offsets into a binary state.
+    for (int i = 0; i < WINDOW_CELLS; i++) {
+        int wx = player[0].x
+            + (window[i][1] * vector_forward[d][0])
+            + (window[i][0] * vector_right[d][0]);
+        int wy = player[0].y
+            + (window[i][1] * vector_forward[d][1])
+            + (window[i][0] * vector_right[d][1]);
         if (Check_all_collisions(player, wx, wy)) {
             bits += (1 << i);
         }
@@ -213,13 +282,15 @@ int Get_state(Cell player[], Cell fruit[], enum Direction d) {
     return bits * 9 + fruit_index;
 }
 
+/** Converts a relative fruit position into a base-three category. */
 int Turn_into_b3(int num) {
     if (num > 0) return 0;
     if (num == 0) return 1;
-    if (num < 0) return 2;
+    return 2;
 }
 
 
+/** Moves the snake head one tile in its direction. */
 void Move_player_head(Cell player[], enum Direction d) {
     if (d == UP) {
         player[0].y--;
@@ -232,6 +303,7 @@ void Move_player_head(Cell player[], enum Direction d) {
     }
 }
 
+/** Copies a body segment forward into the adjacent segment position. */
 void Move_player_body_part(Cell player[], int place) {
     if (place != 0) {
         player[place].x = player[place - 1].x;
@@ -239,12 +311,14 @@ void Move_player_body_part(Cell player[], int place) {
     }
 }
 
+/** Moves all snake body segments one tile toward the head. */
 void Move_player_body(Cell player[]) {
     for (int i = 0; i < player_length; i++) {
         Move_player_body_part(player, player_length - i - 1);
     }
 }
 
+/** Returns whether the given head cell overlaps any fruit. */
 bool Check_fruit_collision(Cell player, Cell fruits[]) {
     for (int i = 0; i < fruit_count; i++) {
         if (fruits[i].x == player.x && fruits[i].y == player.y) {
@@ -254,10 +328,12 @@ bool Check_fruit_collision(Cell player, Cell fruits[]) {
     return false;
 }
 
+/** Returns the Manhattan distance between two cells. */
 int Get_manhattan_distance(Cell first, Cell second) {
     return abs(first.x - second.x) + abs(first.y - second.y);
 }
 
+/** Finds the fruit closest to the snake head. */
 Cell Get_closest_fruit(Cell player[], Cell fruits[]) {
     int dist = Get_manhattan_distance(player[0], fruits[0]);
     Cell closest = fruits[0];
@@ -272,6 +348,7 @@ Cell Get_closest_fruit(Cell player[], Cell fruits[]) {
 }
 
 
+/** Returns whether the snake head is outside the board. */
 bool Check_wall_collision(Cell player[]) {
     if (player[0].x < 0 || player[0].x >= WIDTH_IN_TILES ||
         player[0].y < 0 || player[0].y >= HEIGHT_IN_TILES) {
@@ -280,6 +357,7 @@ bool Check_wall_collision(Cell player[]) {
     return false;
 }
 
+/** Returns whether the snake head overlaps its body. */
 bool Check_self_collision(Cell player[]) {
     for (int i = 1; i < player_length; i++) {
         if (player[0].x == player[i].x && player[0].y == player[i].y) {
@@ -289,6 +367,7 @@ bool Check_self_collision(Cell player[]) {
     return false;
 }
 
+/** Returns whether a cell is blocked by a wall or body segment. */
 bool Check_all_collisions(Cell player[], int x, int y) {
     bool output = false;
 
@@ -305,6 +384,7 @@ bool Check_all_collisions(Cell player[], int x, int y) {
 
 }
 
+/** Returns whether a cell is occupied by the snake body. */
 bool Check_if_is_body(Cell player[], int x, int y) {
     for (int i = 1; i < player_length; i++) {
         if (x == player[i].x && y == player[i].y) {
@@ -314,6 +394,7 @@ bool Check_if_is_body(Cell player[], int x, int y) {
     return false;
 }
 
+/** Respawns fruits in empty board cells. */
 void Respawn_fruit(Cell player[], Cell fruits[]) {
     if (player_length >= MAX_LENGTH) return;
 
@@ -334,6 +415,7 @@ void Respawn_fruit(Cell player[], Cell fruits[]) {
     }
 }
 
+/** Resets the game state and places a new fruit. */
 void Reset_game(Cell player[], Cell fruits[], enum Direction *dir) {
     player_length = 3;
     *dir = RIGHT;
@@ -346,24 +428,18 @@ void Reset_game(Cell player[], Cell fruits[], enum Direction *dir) {
     Respawn_fruit(player, fruits);
 }
 
+/** Initializes SDL, runs the game loop, and shuts down on exit. */
 int main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
     srand((unsigned int)time(NULL));
 
     Cell player[MAX_LENGTH];
     Cell fruits[MAX_LENGTH];
 
-    
-
     enum Direction player_direction = RIGHT;
-    enum Direction directions[MAX_LENGTH];
 
-    int moves_length = 0;
-    int move_counter = 0;
-
-    Train(300000);
-
-    // Toggle AI vs manual control
-    bool isAutomatic = true;
+    Train(10000);
 
     // Initialize player and fruits
     Reset_game(player, fruits, &player_direction);
@@ -414,47 +490,13 @@ int main(int argc, char *argv[]) {
         if (SDL_GetTicks() - timer > MOVE_DELAY) {
             timer = SDL_GetTicks();
 
-            // Move_player_body(player);
-
-            // if (isAutomatic) {
-            //     if (move_counter >= moves_length) {
-            //         moves_length = bfs(player, fruits, directions);
-            //         move_counter = 0;
-            //     }
-            //     if (moves_length > 0) {
-            //         player_direction = directions[move_counter];
-            //         move_counter++;
-            //     }
-            //     Move_player_head(player, player_direction);
-            // } else {
-            //     Move_player_head(player, player_direction);
-            // }
-
-            float curr_state = Get_state(player, fruits, player_direction);
+            int curr_state = Get_state(player, fruits, player_direction);
 
             int best_action = Get_best_action(curr_state);
 
             if (Get_result(fruits, player, &player_direction, best_action).isDead) {
-                Reset_game(player, fruits, player_direction);
+                Reset_game(player, fruits, &player_direction);
             }
-
-            // // Check collision
-            // if (Check_wall_collision(player) || Check_self_collision(player)) {
-            //     Reset_game(player, fruits, &player_direction);
-            //     moves_length = 0;
-            //     move_counter = 0;
-            // }
-
-            // // Check fruit
-            // if (Check_fruit_collision(player[0], fruits)) {
-            //     if (player_length < MAX_LENGTH) {
-            //         player[player_length] = player[player_length - 1];
-            //         player_length++;
-            //     }
-            //     Respawn_fruit(player, fruits);
-            //     moves_length = 0;
-            //     move_counter = 0;
-            // }
         }
 
         // Drawing
@@ -492,6 +534,7 @@ int main(int argc, char *argv[]) {
         SDL_RenderPresent(renderer);
     }
 
+    SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
 
